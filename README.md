@@ -32,6 +32,7 @@ uv pip install numpy pytest matplotlib torch --index-url https://download.pytorc
 pytest -q
 python data.py --num-games 300   # ~3 min, prints label stats
 python main.py train local       # Experiment 1
+# Uses an Intel GPU (xpu) automatically if torch has one; MS_DEVICE=cpu forces CPU
 python main.py train global
 python main.py train local_bal && python main.py train dilated && python main.py train dilated_bal   # ablations: label-balanced loss, 31x31 view
 python main.py train recurrent && python main.py train recurrent_bal   # one shared 3x3 conv iterated 8 times

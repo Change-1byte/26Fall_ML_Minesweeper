@@ -10,6 +10,8 @@ from torch import nn
 from data import COVERED, frontier, split_mask
 from solver import LABELS, SAFE_EPS
 
+# Intel GPU if torch has it; MS_DEVICE=cpu (or any torch device) overrides
+DEVICE = os.environ.get("MS_DEVICE") or ("xpu" if getattr(torch, "xpu", None) and torch.xpu.is_available() else "cpu")
 TIE_EPS = 1e-9  # exact risks closer than this count as tied
 
 
@@ -150,9 +152,9 @@ def predict(model, d, batch=512):
     """Mine probabilities [N,H,W] from a CNN; NaN on revealed cells like the solver output."""
     from model import encode
 
-    model.eval()
+    model.to(DEVICE).eval()
     with torch.no_grad():
-        p = torch.cat([torch.sigmoid(model(encode(d["visible"][i:i + batch], d["num_mines"])))
+        p = torch.cat([torch.sigmoid(model(encode(d["visible"][i:i + batch], d["num_mines"]).to(DEVICE))).cpu()
                        for i in range(0, len(d["visible"]), batch)]).numpy().astype(float)
     return np.where(d["visible"] == COVERED, p, np.nan)
 
@@ -179,7 +181,10 @@ def train(name, global_pool, data, epochs, batch, lr, weight_decay, width, seed,
 
     if labels == "mines" and balance:
         raise SystemExit("balanced loss uses solver cell labels; not allowed with --labels mines")
+    print("device:", DEVICE)
     torch.manual_seed(seed)
+    if getattr(torch, "xpu", None) and torch.xpu.is_available():
+        torch.xpu.manual_seed_all(seed)
     np.random.seed(seed)
     # Load training and validation states from different boards.
     tr, va = first_boards(load(data, "train"), frac), load(data, "val")
@@ -194,7 +199,7 @@ def train(name, global_pool, data, epochs, batch, lr, weight_decay, width, seed,
         cell_w = torch.from_numpy(1 / (len(LABELS) * freq)).float()
         print("label weights", dict(zip(LABELS, cell_w.tolist())))
     w = cell_w[torch.from_numpy(tr["cell_labels"]).clamp(min=0).long()]  # revealed (-1) cells are masked out anyway
-    model = CNN(width, global_pool, dilated, recurrent)
+    model = CNN(width, global_pool, dilated, recurrent).to(DEVICE)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     n_params = sum(p.numel() for p in model.parameters())
     print(f"{name}: {n_params} parameters, {len(x)} train states")
@@ -206,7 +211,8 @@ def train(name, global_pool, data, epochs, batch, lr, weight_decay, width, seed,
         for i in range(0, len(x), batch):
             j = perm[i:i + batch]
             m = covered[j]
-            loss = nn.functional.binary_cross_entropy_with_logits(model(x[j])[m], y[j][m], weight=w[j][m])
+            xb, yb, m, wb = x[j].to(DEVICE), y[j].to(DEVICE), m.to(DEVICE), w[j].to(DEVICE)
+            loss = nn.functional.binary_cross_entropy_with_logits(model(xb)[m], yb[m], weight=wb[m])
             opt.zero_grad()
             loss.backward()
             opt.step()
@@ -224,7 +230,7 @@ def train(name, global_pool, data, epochs, batch, lr, weight_decay, width, seed,
         print(f"epoch {ep + 1}: train loss {total / len(x):.4f}  val frontier MAE {mae:.4f}  criterion {crit:.4f}")
         if crit < best:
             best = crit
-            torch.save({"state_dict": model.state_dict(), "width": width, "global_pool": global_pool, "dilated": dilated,
+            torch.save({"state_dict": {k: v.cpu() for k, v in model.state_dict().items()}, "width": width, "global_pool": global_pool, "dilated": dilated,
                         "recurrent": recurrent, "steps": model.steps,
                         "params": n_params, "val_mae": mae, "epoch": ep + 1, "labels": labels, "frac": frac}, f"outputs/checkpoints/{name}.pt")
 
@@ -383,7 +389,8 @@ if __name__ == "__main__":
         from solver import window_probabilities
         pred = np.array([window_probabilities(v, d["num_mines"]) for v in d["visible"]])
     else:
-        ck = torch.load(f"outputs/checkpoints/{args.model}.pt")
+        print("device:", DEVICE)
+        ck = torch.load(f"outputs/checkpoints/{args.model}.pt", map_location="cpu")
         net = CNN(ck["width"], ck["global_pool"], ck.get("dilated", False), ck.get("recurrent", False), ck.get("steps", 8))
         net.load_state_dict(ck["state_dict"])
         pred = predict(net, d)
