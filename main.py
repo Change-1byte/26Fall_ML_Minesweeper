@@ -12,6 +12,7 @@ from solver import LABELS, SAFE_EPS
 
 # Intel GPU if torch has it; MS_DEVICE=cpu (or any torch device) overrides
 DEVICE = os.environ.get("MS_DEVICE") or ("xpu" if getattr(torch, "xpu", None) and torch.xpu.is_available() else "cpu")
+EXP1_MODELS = ("density", "window", "local", "global", "local_bal", "dilated", "dilated_bal", "recurrent", "recurrent_bal")  # report() order = colour slot
 TIE_EPS = 1e-9  # exact risks closer than this count as tied
 
 
@@ -275,7 +276,7 @@ def curve(model, split="test"):
     print(f"outputs/metrics/exp3_curve.csv, outputs/figures/exp3_curve_{split}.png ({len(rows)} runs)")
 
 
-def transfer(models=("density", "window", "local", "global", "dilated", "recurrent")):
+def transfer(models=("density", "window", "local", "global", "dilated", "recurrent")):  # colour = report()'s colour for that model
     """Experiment 4: models trained on 16x16/40 evaluated on other boards, from the saved metric JSONs
     (seed-0 file plus any _s<seed> files, averaged)."""
     import csv
@@ -310,7 +311,7 @@ def transfer(models=("density", "window", "local", "global", "dilated", "recurre
     for a, (s, _) in zip(ax, settings):
         for k, m in enumerate(models):
             if (m, s) in rows:
-                a.bar(x + k * bw, rows[m, s][:len(cols)], bw - 0.02, color=colors[k], label=m)
+                a.bar(x + k * bw, rows[m, s][:len(cols)], bw - 0.02, color=colors[EXP1_MODELS.index(m)], label=m)
         a.set(title=f"Frontier MAE vs solver, {s}", xticks=x + bw * (len(models) - 1) / 2,
               xticklabels=["overall"] + [g.replace("_", "\n") for g in groups])
         a.spines[["top", "right"]].set_visible(False)
@@ -324,8 +325,7 @@ def transfer(models=("density", "window", "local", "global", "dilated", "recurre
     print(f"outputs/metrics/exp4_transfer.csv, outputs/figures/exp4_transfer.png ({len(rows)} model/setting rows)")
 
 
-def report(split="test", models=("density", "window", "local", "global", "local_bal", "dilated", "dilated_bal",
-                                "recurrent", "recurrent_bal")):
+def report(split="test", models=EXP1_MODELS):
     """Experiment 1 comparison: summary CSV + figure from the saved metric JSONs."""
     import csv
 
@@ -433,6 +433,8 @@ if __name__ == "__main__":
     if args.cmd == "transfer":
         transfer()
         raise SystemExit
+    if args.data != "data/states.npz" and not args.tag:
+        raise SystemExit("--data other than the default needs --tag, or it overwrites the default metrics")
     d = load(args.data, args.split)
     if args.model == "density":
         pred = density(d["visible"], d["num_mines"])
