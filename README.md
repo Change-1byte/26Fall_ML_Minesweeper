@@ -22,6 +22,8 @@ The exact solver is the oracle; models are scored against it, not on win rate.
   differences vs the local CNN (rows `model-local`)
 - `main.py train <model> --seed S` (S > 0) saves as `<model>_sS`; `report` writes `seeds_test.csv` (mean/sd/min/max over
   the seed-0 run and every `_sS` run)
+- Experiment 3: does training on the real mine locations (`--labels mines`) instead of solver probabilities, with fewer training boards (`--frac`), still approach the solver?
+  Mines-arm checkpoints are picked by val frontier BCE vs actual mines (no solver output); everything is evaluated as frontier MAE vs solver. `main.py curve <model>` plots it
 - `test_solver.py`: board tests, hand-built solver cases, 300 random tiny boards checked against brute force
 
 ```bash
@@ -34,6 +36,8 @@ python main.py train global
 python main.py train local_bal && python main.py train dilated && python main.py train dilated_bal   # ablations: label-balanced loss, 31x31 view
 python main.py train recurrent && python main.py train recurrent_bal   # one shared 3x3 conv iterated 8 times
 for m in density window local global local_bal dilated dilated_bal recurrent recurrent_bal; do python main.py eval $m; done   # window: exact solver on 9x9 clues (~1 min)
+python main.py train recurrent --labels mines --frac 0.25 --seed 1   # Experiment 3: saves recurrent_mines_f25_s1; then eval it
+python main.py curve recurrent   # outputs/metrics/exp3_curve.csv, outputs/figures/exp3_curve_test.png
 python bench.py --num-games 20   # solver timing + win rate
 python main.py report            # outputs/metrics/summary_test.csv, outputs/figures/experiment1_test.png
 ```

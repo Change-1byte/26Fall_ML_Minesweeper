@@ -157,19 +157,34 @@ def predict(model, d, batch=512):
     return np.where(d["visible"] == COVERED, p, np.nan)
 
 
-def train(name, global_pool, data, epochs, batch, lr, weight_decay, width, seed, dilated=False, balance=False, recurrent=False):
-    """Train on solver probabilities (soft-label BCE on covered cells); keep the best val frontier MAE.
+def first_boards(d, frac):
+    """Keep only the states of the first round(frac * n_boards) boards (sorted board_id; independent of seed)."""
+    ids = np.unique(d["board_id"])
+    keep = np.isin(d["board_id"], ids[:round(frac * len(ids))])
+    return {k: v[keep] if isinstance(v, np.ndarray) and v.ndim else v for k, v in d.items()}
+
+
+def targets(d, labels):
+    """Training target: solver probabilities or the actual mine indicator (NaN on revealed cells -> 0)."""
+    return torch.nan_to_num(torch.from_numpy(d["probs" if labels == "solver" else "mines"]).float())
+
+
+def train(name, global_pool, data, epochs, batch, lr, weight_decay, width, seed, dilated=False, balance=False, recurrent=False,
+          labels="solver", frac=1.0):
+    """Train on solver probabilities or actual mines (BCE on covered cells); keep the best val frontier MAE vs solver
+    (labels=solver) or the best val frontier BCE vs actual mines (labels=mines, never sees solver output).
     balance: weight each covered cell by 1 / frequency of its cell label, so every label carries equal total loss."""
     from model import CNN, encode
 
     torch.manual_seed(seed)
     np.random.seed(seed)
     # Load training and validation states from different boards.
-    tr, va = load(data, "train"), load(data, "val")
-    # Prepare CNN inputs and use oracle probabilities as training labels
-    x, y = encode(tr["visible"], tr["num_mines"]), torch.from_numpy(tr["probs"]).float()
+    tr, va = first_boards(load(data, "train"), frac), load(data, "val")
+    # Prepare CNN inputs and use the chosen labels as training targets
+    x, y = encode(tr["visible"], tr["num_mines"]), targets(tr, labels)
     covered = torch.from_numpy(tr["visible"] == COVERED)
-    y = torch.nan_to_num(y)
+    fr_va = np.array([frontier(v) for v in va["visible"]])
+    print("checkpoint criterion:", "val frontier MAE vs solver" if labels == "solver" else "val frontier BCE vs actual mines")
     cell_w = torch.ones(len(LABELS))
     if balance:
         freq = np.bincount(tr["cell_labels"][tr["visible"] == COVERED], minlength=len(LABELS)) / covered.sum().item()
@@ -195,13 +210,61 @@ def train(name, global_pool, data, epochs, batch, lr, weight_decay, width, seed,
             total += loss.item() * len(j)
         # Evaluate after each epoch;
         # Save the model with the lowest validation MAE
-        mae = probability_metrics(predict(model, va), va)["frontier"]["mae"]    # validation frontier MAE
-        print(f"epoch {ep + 1}: train loss {total / len(x):.4f}  val frontier MAE {mae:.4f}")
-        if mae < best:
-            best = mae
+        pred = predict(model, va)
+        mae = probability_metrics(pred, va)["frontier"]["mae"]    # validation frontier MAE
+        if labels == "solver":
+            crit = mae
+        else:
+            p = np.clip(pred[fr_va], 1e-7, 1 - 1e-7)
+            t = va["mines"][fr_va]
+            crit = float(-(t * np.log(p) + (1 - t) * np.log(1 - p)).mean())
+        print(f"epoch {ep + 1}: train loss {total / len(x):.4f}  val frontier MAE {mae:.4f}  criterion {crit:.4f}")
+        if crit < best:
+            best = crit
             torch.save({"state_dict": model.state_dict(), "width": width, "global_pool": global_pool, "dilated": dilated,
                         "recurrent": recurrent, "steps": model.steps,
-                        "params": n_params, "val_mae": mae, "epoch": ep + 1}, f"outputs/checkpoints/{name}.pt")
+                        "params": n_params, "val_mae": mae, "epoch": ep + 1, "labels": labels, "frac": frac}, f"outputs/checkpoints/{name}.pt")
+
+
+def curve(model, split="test"):
+    """Experiment 3: frontier MAE vs solver against training fraction, one line per label type."""
+    import csv
+    import re
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    rows = []
+    for p in glob.glob(f"outputs/metrics/{model}*_{split}.json"):
+        mt = re.fullmatch(re.escape(model) + rf"(_mines)?(?:_f(\d+))?(?:_s(\d+))?_{split}\.json", os.path.basename(p))
+        if mt:
+            pr = json.load(open(p))["probability"]
+            rows.append({"labels": "mines" if mt[1] else "solver", "frac": int(mt[2] or 100), "seed": int(mt[3] or 0),
+                         "frontier_mae": pr["frontier"]["mae"]} | {f"{g.lower()}_cell_mae": pr[f"cell_{g}"]["mae"] for g in LABELS})
+    rows.sort(key=lambda r: (r["labels"], r["frac"], r["seed"]))
+    os.makedirs("outputs/figures", exist_ok=True)
+    with open("outputs/metrics/exp3_curve.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, list(rows[0]) if rows else ["labels"])
+        w.writeheader()
+        w.writerows(rows)
+    fig, ax = plt.subplots(figsize=(6, 4.2))
+    for lab, c in [("solver", "#2a78d6"), ("mines", "#eb6834")]:
+        r = [x for x in rows if x["labels"] == lab]
+        fr = sorted({x["frac"] for x in r})
+        if fr:
+            ax.plot([f for f in fr for x in r if x["frac"] == f], [x["frontier_mae"] for f in fr for x in r if x["frac"] == f],
+                    "o", ms=4, alpha=0.4, color=c)
+            ax.plot(fr, [np.mean([x["frontier_mae"] for x in r if x["frac"] == f]) for f in fr], "-o", lw=2, color=c,
+                    label=f"{lab} labels")
+    ax.set(title=f"{model}: frontier MAE vs solver by training data", xlabel="% of training boards", ylabel="frontier MAE")
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.grid(axis="y", color="#e5e5e5", lw=0.8)
+    ax.set_axisbelow(True)
+    ax.legend(frameon=False)
+    fig.tight_layout()
+    fig.savefig(f"outputs/figures/exp3_curve_{split}.png", dpi=150)
+    print(f"outputs/metrics/exp3_curve.csv, outputs/figures/exp3_curve_{split}.png ({len(rows)} runs)")
 
 
 def report(split="test", models=("density", "window", "local", "global", "local_bal", "dilated", "dilated_bal",
@@ -282,7 +345,7 @@ if __name__ == "__main__":
 
     ap = argparse.ArgumentParser(description="python main.py train local|global|dilated|recurrent[_bal] | eval density|window|<trained name> | report. "
                                              "Train names set the model: 'global' adds pooling, 'dilated' widens the view, 'recurrent' iterates one shared 3x3 conv, 'bal' balances the loss")
-    ap.add_argument("cmd", choices=["train", "eval", "report"])
+    ap.add_argument("cmd", choices=["train", "eval", "report", "curve"])
     ap.add_argument("model", nargs="?")
     ap.add_argument("--split", default="test")
     ap.add_argument("--data", default="data/states.npz")
@@ -292,13 +355,19 @@ if __name__ == "__main__":
     ap.add_argument("--weight-decay", type=float, default=1e-4)
     ap.add_argument("--width", type=int, help="default 64; 108 for recurrent (~120k params like the others)")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--labels", choices=["solver", "mines"], default="solver", help="training target: solver probabilities or actual mines (Experiment 3)")
+    ap.add_argument("--frac", type=float, default=1.0, help="fraction of train boards used")
     args = ap.parse_args()
     if args.cmd == "train":
-        name = args.model + (f"_s{args.seed}" if args.seed else "")  # seed 0 keeps the plain name
+        name = (args.model + ("_mines" if args.labels == "mines" else "") + (f"_f{round(args.frac * 100)}" if args.frac < 1 else "")
+                + (f"_s{args.seed}" if args.seed else ""))  # seed 0 keeps the plain name
         parts = args.model.split("_")  # whole tokens: "bal" is a substring of "global"
         train(name, "global" in parts, args.data, args.epochs, args.batch_size, args.lr,
               args.weight_decay, args.width or (108 if "recurrent" in parts else 64), args.seed,
-              "dilated" in parts, "bal" in parts, "recurrent" in parts)
+              "dilated" in parts, "bal" in parts, "recurrent" in parts, args.labels, args.frac)
+        raise SystemExit
+    if args.cmd == "curve":
+        curve(args.model, args.split)
         raise SystemExit
     if args.cmd == "report":
         report(args.split)

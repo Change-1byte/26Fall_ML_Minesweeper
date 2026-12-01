@@ -177,3 +177,15 @@ def test_recurrent_shape_and_shared_weights():
     assert not torch.allclose(a(x), b(x))  # steps must change the output for the same weights
     with pytest.raises(AssertionError):
         CNN(8, dilated=True, recurrent=True)
+
+
+def test_first_boards_and_label_switch():
+    import torch
+
+    from main import first_boards, targets
+    d = {"board_id": np.array([5, 5, 2, 9, 2]), "probs": np.full((5, 1, 1), 0.3), "mines": np.ones((5, 1, 1)), "num_mines": 40}
+    sub = first_boards(d, 0.67)  # round(0.67 * 3) = 2 boards: ids 2 and 5
+    assert sorted(sub["board_id"]) == [2, 2, 5, 5] and sub["num_mines"] == 40
+    assert len(first_boards(d, 1.0)["board_id"]) == 5
+    assert torch.allclose(targets(sub, "mines"), torch.ones(4, 1, 1))
+    assert torch.allclose(targets(sub, "solver"), torch.full((4, 1, 1), 0.3))
