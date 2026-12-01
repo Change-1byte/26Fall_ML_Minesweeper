@@ -191,3 +191,13 @@ def test_first_boards_and_label_switch():
     assert torch.allclose(targets(sub, "solver"), torch.full((4, 1, 1), 0.3))
     with pytest.raises(AssertionError):
         first_boards(d, 0.0)
+
+
+def test_generate_other_size_and_load_all(tmp_path):
+    from main import load
+
+    d = generate(2, seed=1, h=4, w=6, num_mines=3)
+    assert d["visible"].shape[1:] == (4, 6) == d["probs"].shape[1:] and (d["height"], d["width"], d["num_mines"]) == (4, 6, 3)
+    assert (d["mines"].sum(axis=(1, 2)) == 3).all()
+    np.savez(tmp_path / "t.npz", **d)
+    assert len(load(tmp_path / "t.npz", "all")["visible"]) == len(d["visible"])

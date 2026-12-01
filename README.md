@@ -39,6 +39,10 @@ python main.py train recurrent && python main.py train recurrent_bal   # one sha
 for m in density window local global local_bal dilated dilated_bal recurrent recurrent_bal; do python main.py eval $m; done   # window: exact solver on 9x9 clues (~1 min)
 python main.py train recurrent --labels mines --frac 0.25 --seed 1   # Experiment 3: saves recurrent_mines_f25_s1; then eval it
 python main.py curve recurrent   # outputs/metrics/exp3_curve.csv, outputs/figures/exp3_curve_test.png
+python data.py --num-games 300 --seed 7 --height 16 --width 30 --mines 75 --out data/wide.npz   # Experiment 4: no retraining, 16x16/40 models on other boards
+python data.py --num-games 300 --seed 7 --height 16 --width 16 --mines 53 --out data/dense.npz
+python main.py eval recurrent --data data/wide.npz --split all --tag _wide    # likewise `--data data/dense.npz --tag _dense`, for every model
+python main.py transfer          # outputs/metrics/exp4_transfer.csv, outputs/figures/exp4_transfer.png
 python bench.py --num-games 20   # solver timing + win rate
 python main.py report            # outputs/metrics/summary_test.csv, outputs/figures/experiment1_test.png
 ```

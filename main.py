@@ -275,6 +275,55 @@ def curve(model, split="test"):
     print(f"outputs/metrics/exp3_curve.csv, outputs/figures/exp3_curve_{split}.png ({len(rows)} runs)")
 
 
+def transfer(models=("density", "window", "local", "global", "dilated", "recurrent")):
+    """Experiment 4: models trained on 16x16/40 evaluated on other boards, from the saved metric JSONs
+    (seed-0 file plus any _s<seed> files, averaged)."""
+    import csv
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    settings = [("16x16/40 (train)", "test"), ("30x16/75", "all_wide"), ("16x16/53", "all_dense")]
+    groups = ["LOCAL", "GLOBAL", "MINE_COUNT", "UNDETERMINED"]
+    cols = ["frontier"] + [f"cell_{g}" for g in groups]
+    rows = {}
+    for m in models:
+        for s, suffix in settings:
+            paths = [p for p in [f"outputs/metrics/{m}_{suffix}.json"] + sorted(glob.glob(f"outputs/metrics/{m}_s[0-9]*_{suffix}.json"))
+                     if os.path.exists(p)]
+            if not paths:
+                print(f"skip {m} / {s}: no outputs/metrics/{m}_{suffix}.json")
+                continue
+            ps = [json.load(open(p))["probability"] for p in paths]
+            rows[m, s] = [np.nanmean([np.nan if p[c]["mae"] is None else p[c]["mae"] for p in ps]) for c in cols] + [ps[0]["frontier"]["n"], len(ps)]
+    os.makedirs("outputs/metrics", exist_ok=True)
+    os.makedirs("outputs/figures", exist_ok=True)
+    with open("outputs/metrics/exp4_transfer.csv", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["model", "setting", "frontier_mae"] + [f"{g.lower()}_cell_mae" for g in groups] + ["n_frontier_cells", "n_seeds"])
+        w.writerows([m, s, *v] for (m, s), v in rows.items())
+
+    colors = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#8c564b", "#17becf"]  # same slots as report
+    fig, ax = plt.subplots(1, 3, figsize=(17, 4.6), sharey=True)
+    x, bw = np.arange(len(cols)), 0.8 / len(models)
+    for a, (s, _) in zip(ax, settings):
+        for k, m in enumerate(models):
+            if (m, s) in rows:
+                a.bar(x + k * bw, rows[m, s][:len(cols)], bw - 0.02, color=colors[k], label=m)
+        a.set(title=f"Frontier MAE vs solver, {s}", xticks=x + bw * (len(models) - 1) / 2,
+              xticklabels=["overall"] + [g.replace("_", "\n") for g in groups])
+        a.spines[["top", "right"]].set_visible(False)
+        a.grid(axis="y", color="#e5e5e5", lw=0.8)
+        a.set_axisbelow(True)
+    ax[0].set_ylabel("mean |p_model - p_solver|")
+    fig.tight_layout(rect=(0, 0.08, 1, 1))
+    handles = {l: h for a in ax for h, l in zip(*a.get_legend_handles_labels())}
+    fig.legend(handles.values(), handles.keys(), loc="lower center", ncol=len(models), frameon=False)
+    fig.savefig("outputs/figures/exp4_transfer.png", dpi=150)
+    print(f"outputs/metrics/exp4_transfer.csv, outputs/figures/exp4_transfer.png ({len(rows)} model/setting rows)")
+
+
 def report(split="test", models=("density", "window", "local", "global", "local_bal", "dilated", "dilated_bal",
                                 "recurrent", "recurrent_bal")):
     """Experiment 1 comparison: summary CSV + figure from the saved metric JSONs."""
@@ -353,9 +402,10 @@ if __name__ == "__main__":
 
     ap = argparse.ArgumentParser(description="python main.py train local|global|dilated|recurrent[_bal] | eval density|window|<trained name> | report. "
                                              "Train names set the model: 'global' adds pooling, 'dilated' widens the view, 'recurrent' iterates one shared 3x3 conv, 'bal' balances the loss")
-    ap.add_argument("cmd", choices=["train", "eval", "report", "curve"])
+    ap.add_argument("cmd", choices=["train", "eval", "report", "curve", "transfer"])
     ap.add_argument("model", nargs="?")
     ap.add_argument("--split", default="test")
+    ap.add_argument("--tag", default="", help="suffix of the eval metrics file, e.g. _wide")
     ap.add_argument("--data", default="data/states.npz")
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--batch-size", type=int, default=64)
@@ -380,6 +430,9 @@ if __name__ == "__main__":
     if args.cmd == "report":
         report(args.split)
         raise SystemExit
+    if args.cmd == "transfer":
+        transfer()
+        raise SystemExit
     d = load(args.data, args.split)
     if args.model == "density":
         pred = density(d["visible"], d["num_mines"])
@@ -394,7 +447,7 @@ if __name__ == "__main__":
         pred = predict(net, d)
     res = evaluate(pred, d)
     os.makedirs("outputs/metrics", exist_ok=True)
-    path = f"outputs/metrics/{args.model}_{args.split}.json"
+    path = f"outputs/metrics/{args.model}_{args.split}{args.tag}.json"
     with open(path, "w") as f:
         json.dump(res, f, indent=1)
     p, dec = res["probability"], res["decisions"]

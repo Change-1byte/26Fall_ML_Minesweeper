@@ -36,8 +36,10 @@ def split_mask(board_ids, split):
         return (b >= 14) & (b < 17)     # 20*(0.7+0.15)=17
     elif split == "test":
         return b >= 17
+    elif split == "all":                # transfer datasets: every board is a test board
+        return b >= 0
     else:
-        raise KeyError("Invalid split. Please choose from 'train', 'val', or 'test'.")
+        raise KeyError("Invalid split. Please choose from 'train', 'val', 'test', or 'all'.")
     # return {"train": b < 14, "val": (b >= 14) & (b < 17), "test": b >= 17}[split]
 
 
@@ -132,8 +134,11 @@ if __name__ == "__main__":
     ap.add_argument("--num-games", type=int, default=100)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default="data/states.npz")
+    ap.add_argument("--height", type=int, default=16)  # rows; board array is [height, width]
+    ap.add_argument("--width", type=int, default=16)
+    ap.add_argument("--mines", type=int, default=40)
     args = ap.parse_args()
-    d = generate(args.num_games, args.seed)
+    d = generate(args.num_games, args.seed, args.height, args.width, args.mines)
     import os
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     np.savez_compressed(args.out, **d)
