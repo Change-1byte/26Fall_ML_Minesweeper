@@ -189,3 +189,5 @@ def test_first_boards_and_label_switch():
     assert len(first_boards(d, 1.0)["board_id"]) == 5
     assert torch.allclose(targets(sub, "mines"), torch.ones(4, 1, 1))
     assert torch.allclose(targets(sub, "solver"), torch.full((4, 1, 1), 0.3))
+    with pytest.raises(AssertionError):
+        first_boards(d, 0.0)

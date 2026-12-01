@@ -160,6 +160,7 @@ def predict(model, d, batch=512):
 def first_boards(d, frac):
     """Keep only the states of the first round(frac * n_boards) boards (sorted board_id; independent of seed)."""
     ids = np.unique(d["board_id"])
+    assert 0 < frac <= 1 and round(frac * len(ids)) >= 1, "frac must keep at least one board"
     keep = np.isin(d["board_id"], ids[:round(frac * len(ids))])
     return {k: v[keep] if isinstance(v, np.ndarray) and v.ndim else v for k, v in d.items()}
 
@@ -176,6 +177,8 @@ def train(name, global_pool, data, epochs, batch, lr, weight_decay, width, seed,
     balance: weight each covered cell by 1 / frequency of its cell label, so every label carries equal total loss."""
     from model import CNN, encode
 
+    if labels == "mines" and balance:
+        raise SystemExit("balanced loss uses solver cell labels; not allowed with --labels mines")
     torch.manual_seed(seed)
     np.random.seed(seed)
     # Load training and validation states from different boards.
@@ -209,7 +212,7 @@ def train(name, global_pool, data, epochs, batch, lr, weight_decay, width, seed,
             opt.step()
             total += loss.item() * len(j)
         # Evaluate after each epoch;
-        # Save the model with the lowest validation MAE
+        # Save the model with the lowest criterion (val MAE for solver labels, val BCE for mines)
         pred = predict(model, va)
         mae = probability_metrics(pred, va)["frontier"]["mae"]    # validation frontier MAE
         if labels == "solver":
@@ -243,6 +246,7 @@ def curve(model, split="test"):
             rows.append({"labels": "mines" if mt[1] else "solver", "frac": int(mt[2] or 100), "seed": int(mt[3] or 0),
                          "frontier_mae": pr["frontier"]["mae"]} | {f"{g.lower()}_cell_mae": pr[f"cell_{g}"]["mae"] for g in LABELS})
     rows.sort(key=lambda r: (r["labels"], r["frac"], r["seed"]))
+    os.makedirs("outputs/metrics", exist_ok=True)
     os.makedirs("outputs/figures", exist_ok=True)
     with open("outputs/metrics/exp3_curve.csv", "w", newline="") as f:
         w = csv.DictWriter(f, list(rows[0]) if rows else ["labels"])
