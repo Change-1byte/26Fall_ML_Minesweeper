@@ -72,4 +72,4 @@ Experiment 5, full games (every agent plays the same boards and opening; always 
 python play.py solver density recurrent recurrent_s1 --num-games 200 --seed 1000   # outputs/metrics/play_<agent>.json, play_summary.csv, paired win-rate difference vs solver
 ```
 
-Win rate has a 95% Wilson interval; safest-move rate and mean excess risk are judged against the exact solver at every move. The CNNs only train on frontier cells, so covered cells with no revealed neighbour get the density prior instead of the CNN output.
+Win rate has a 95% Wilson interval; safest-move rate and mean excess risk are judged against the exact solver at every move.  CNN agents use the raw model output on every covered cell (the models train on all covered cells).

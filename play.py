@@ -8,7 +8,7 @@ import time
 import numpy as np
 import torch
 
-from data import COVERED, Board, frontier
+from data import COVERED, Board
 from model import CNN, density, encode
 from solver import exact_probabilities
 
@@ -29,9 +29,6 @@ def load_agent(name):
     def cnn(v, m):
         with torch.no_grad():
             p = torch.sigmoid(net(encode(v[None], m).to(DEVICE)))[0].cpu().numpy().astype(float)
-        # The CNNs are trained on frontier cells only, so their output elsewhere is meaningless:
-        # covered cells with no revealed neighbour get the density prior instead.
-        p = np.where(frontier(v), p, density(v, m))
         return np.where(v == COVERED, p, np.nan)
 
     return cnn
