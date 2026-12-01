@@ -11,7 +11,8 @@ The exact solver is the oracle; models are scored against it, not on win rate.
   `split_mask` gives a 70/15/15 split by board
 - `model.py`: density baseline (remaining mines / covered cells) and `CNN`: four 3x3 convs (exactly a 9x9 view) + 1x1 head;
   `global_pool=True` adds a whole-board average -> MLP -> broadcast branch. Input: covered mask, one-hot clues 0-8,
-  remaining-mine density (given to both, as in the proposal, though LOCAL labels exclude the mine count)
+  remaining-mine density (given to both, as in the proposal, though LOCAL labels exclude the mine count).
+  `recurrent=True`: 1x1 stem, then ONE shared residual 3x3 conv applied 8 times (17x17 view, 118k params at width 108)
 - `main.py`: training on solver probabilities (soft BCE on covered cells, best val frontier MAE kept) and evaluation:
   MAE/Brier on frontier cells by cell and state label, calibration, decision metrics. Decisions are scored twice:
   over all covered cells, and with LOCAL cells removed from the choice ("no_local"), because ~99% of states have a
@@ -31,7 +32,8 @@ python data.py --num-games 300   # ~3 min, prints label stats
 python main.py train local       # Experiment 1
 python main.py train global
 python main.py train local_bal && python main.py train dilated && python main.py train dilated_bal   # ablations: label-balanced loss, 31x31 view
-for m in density window local global local_bal dilated dilated_bal; do python main.py eval $m; done   # window: exact solver on 9x9 clues (~1 min)
+python main.py train recurrent && python main.py train recurrent_bal   # one shared 3x3 conv iterated 8 times
+for m in density window local global local_bal dilated dilated_bal recurrent recurrent_bal; do python main.py eval $m; done   # window: exact solver on 9x9 clues (~1 min)
 python bench.py --num-games 20   # solver timing + win rate
 python main.py report            # outputs/metrics/summary_test.csv, outputs/figures/experiment1_test.png
 ```

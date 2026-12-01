@@ -158,3 +158,22 @@ def test_window_probabilities():
                 checked += 1
         assert np.isnan(w[v != COVERED]).all()
     assert checked > 20  # not vacuous
+
+
+def test_recurrent_shape_and_shared_weights():
+    import torch
+    from model import CNN, encode
+
+    v = Board.new_game(16, 16, 40, seed=0).visible()
+    m = CNN(8, recurrent=True, steps=8)
+    assert m(encode(np.stack([v, v, v]), 40)).shape == (3, 16, 16)
+    count = lambda k: sum(p.numel() for p in CNN(8, recurrent=True, steps=k).parameters())
+    assert count(1) == count(8) == count(20)  # one shared 3x3 conv, whatever the number of steps
+    torch.manual_seed(0)
+    a = CNN(8, recurrent=True, steps=1)
+    b = CNN(8, recurrent=True, steps=8)
+    b.load_state_dict(a.state_dict())
+    x = encode(np.stack([v, v, v]), 40)
+    assert not torch.allclose(a(x), b(x))  # steps must change the output for the same weights
+    with pytest.raises(AssertionError):
+        CNN(8, dilated=True, recurrent=True)

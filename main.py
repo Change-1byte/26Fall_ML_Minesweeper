@@ -157,7 +157,7 @@ def predict(model, d, batch=512):
     return np.where(d["visible"] == COVERED, p, np.nan)
 
 
-def train(name, global_pool, data, epochs, batch, lr, weight_decay, width, seed, dilated=False, balance=False):
+def train(name, global_pool, data, epochs, batch, lr, weight_decay, width, seed, dilated=False, balance=False, recurrent=False):
     """Train on solver probabilities (soft-label BCE on covered cells); keep the best val frontier MAE.
     balance: weight each covered cell by 1 / frequency of its cell label, so every label carries equal total loss."""
     from model import CNN, encode
@@ -176,7 +176,7 @@ def train(name, global_pool, data, epochs, batch, lr, weight_decay, width, seed,
         cell_w = torch.from_numpy(1 / (len(LABELS) * freq)).float()
         print("label weights", dict(zip(LABELS, cell_w.tolist())))
     w = cell_w[torch.from_numpy(tr["cell_labels"]).clamp(min=0).long()]  # revealed (-1) cells are masked out anyway
-    model = CNN(width, global_pool, dilated)
+    model = CNN(width, global_pool, dilated, recurrent)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     n_params = sum(p.numel() for p in model.parameters())
     print(f"{name}: {n_params} parameters, {len(x)} train states")
@@ -200,10 +200,12 @@ def train(name, global_pool, data, epochs, batch, lr, weight_decay, width, seed,
         if mae < best:
             best = mae
             torch.save({"state_dict": model.state_dict(), "width": width, "global_pool": global_pool, "dilated": dilated,
+                        "recurrent": recurrent, "steps": model.steps,
                         "params": n_params, "val_mae": mae, "epoch": ep + 1}, f"outputs/checkpoints/{name}.pt")
 
 
-def report(split="test", models=("density", "window", "local", "global", "local_bal", "dilated", "dilated_bal")):
+def report(split="test", models=("density", "window", "local", "global", "local_bal", "dilated", "dilated_bal",
+                                "recurrent", "recurrent_bal")):
     """Experiment 1 comparison: summary CSV + figure from the saved metric JSONs."""
     import csv
 
@@ -248,7 +250,7 @@ def report(split="test", models=("density", "window", "local", "global", "local_
         w.writerow(["model", "metric", "point", "ci_lo", "ci_hi"])
         w.writerows(bootstrap({m: r["boards"] for m, r in res.items()}))
 
-    colors = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6"]  # categorical slots 1-7, fixed per model
+    colors = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#8c564b", "#17becf"]  # categorical slots 1-9, fixed per model
     groups = ["LOCAL", "GLOBAL", "MINE_COUNT", "UNDETERMINED"]
     fig, ax = plt.subplots(1, 3, figsize=(17, 4.6))
     x, bw = np.arange(len(groups)), 0.8 / len(models)
@@ -267,8 +269,8 @@ def report(split="test", models=("density", "window", "local", "global", "local_
         a.spines[["top", "right"]].set_visible(False)
         a.grid(axis="y", color="#e5e5e5", lw=0.8)
         a.set_axisbelow(True)
-        a.legend(frameon=False)
-    fig.tight_layout()
+    fig.tight_layout(rect=(0, 0.08, 1, 1))
+    fig.legend(*ax[0].get_legend_handles_labels(), loc="lower center", ncol=len(models), frameon=False)
     fig.savefig(f"outputs/figures/experiment1_{split}.png", dpi=150)
     print(f"outputs/metrics/summary_{split}.csv, outputs/metrics/bootstrap_{split}.csv, outputs/metrics/seeds_{split}.csv, outputs/figures/experiment1_{split}.png")
 
@@ -278,8 +280,8 @@ if __name__ == "__main__":
 
     from model import CNN, density
 
-    ap = argparse.ArgumentParser(description="python main.py train local|global|dilated[_bal] | eval density|window|<trained name> | report. "
-                                             "Train names set the model: 'global' adds pooling, 'dilated' widens the view, 'bal' balances the loss")
+    ap = argparse.ArgumentParser(description="python main.py train local|global|dilated|recurrent[_bal] | eval density|window|<trained name> | report. "
+                                             "Train names set the model: 'global' adds pooling, 'dilated' widens the view, 'recurrent' iterates one shared 3x3 conv, 'bal' balances the loss")
     ap.add_argument("cmd", choices=["train", "eval", "report"])
     ap.add_argument("model", nargs="?")
     ap.add_argument("--split", default="test")
@@ -288,14 +290,15 @@ if __name__ == "__main__":
     ap.add_argument("--batch-size", type=int, default=64)
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--weight-decay", type=float, default=1e-4)
-    ap.add_argument("--width", type=int, default=64)
+    ap.add_argument("--width", type=int, help="default 64; 108 for recurrent (~120k params like the others)")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
     if args.cmd == "train":
         name = args.model + (f"_s{args.seed}" if args.seed else "")  # seed 0 keeps the plain name
         parts = args.model.split("_")  # whole tokens: "bal" is a substring of "global"
         train(name, "global" in parts, args.data, args.epochs, args.batch_size, args.lr,
-              args.weight_decay, args.width, args.seed, "dilated" in parts, "bal" in parts)
+              args.weight_decay, args.width or (108 if "recurrent" in parts else 64), args.seed,
+              "dilated" in parts, "bal" in parts, "recurrent" in parts)
         raise SystemExit
     if args.cmd == "report":
         report(args.split)
@@ -308,7 +311,7 @@ if __name__ == "__main__":
         pred = np.array([window_probabilities(v, d["num_mines"]) for v in d["visible"]])
     else:
         ck = torch.load(f"outputs/checkpoints/{args.model}.pt")
-        net = CNN(ck["width"], ck["global_pool"], ck.get("dilated", False))
+        net = CNN(ck["width"], ck["global_pool"], ck.get("dilated", False), ck.get("recurrent", False), ck.get("steps", 8))
         net.load_state_dict(ck["state_dict"])
         pred = predict(net, d)
     res = evaluate(pred, d)

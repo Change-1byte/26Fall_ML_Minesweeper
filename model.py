@@ -37,20 +37,33 @@ class CNN(nn.Module):
     Trunk: four 3x3 convs (stride 1, padding 1) -> each output sees exactly a 9x9 window.
     global_pool=True adds: average over the board -> MLP -> broadcast and concatenate to every cell.
     Both share the same 1x1 head, so the only difference is access to the whole board.
+    recurrent=True replaces the trunk: 1x1 stem, then ONE shared 3x3 conv applied `steps` times
+    (residual, constraint-propagation style) -> (2*steps+1)^2 view, parameters independent of steps.
     """
 
-    def __init__(self, width=64, global_pool=False, dilated=False):
+    def __init__(self, width=64, global_pool=False, dilated=False, recurrent=False, steps=8):
+        assert not (recurrent and dilated)  # recurrent would silently ignore dilated
         super().__init__()
         layers, c = [], 11
-        for dil in (1, 2, 4, 8) if dilated else (1, 1, 1, 1):  # dilated: 31x31 view, same parameter count
+        if recurrent:
+            dils = ()
+        elif dilated:
+            dils = (1, 2, 4, 8)  # 31x31 view, same parameter count
+        else:
+            dils = (1, 1, 1, 1)
+        for dil in dils:
             layers += [nn.Conv2d(c, width, 3, padding=dil, dilation=dil), nn.ReLU()]
             c = width
-        self.trunk = nn.Sequential(*layers)
+        self.trunk = nn.Sequential(*layers) if layers else nn.Sequential(nn.Conv2d(11, width, 1), nn.ReLU())
+        self.shared = nn.Conv2d(width, width, 3, padding=1) if recurrent else None
+        self.steps = steps if recurrent else 0
         self.mlp = nn.Sequential(nn.Linear(width, width), nn.ReLU()) if global_pool else None
         self.head = nn.Sequential(nn.Conv2d(width * (2 if global_pool else 1), width, 1), nn.ReLU(), nn.Conv2d(width, 1, 1))
 
     def forward(self, x):
         f = self.trunk(x)
+        for _ in range(self.steps):
+            f = f + torch.relu(self.shared(f))
         if self.mlp is not None:
             g = self.mlp(f.mean(dim=(2, 3)))
             f = torch.cat([f, g[:, :, None, None].expand_as(f)], dim=1)
