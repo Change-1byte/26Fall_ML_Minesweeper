@@ -48,7 +48,7 @@ class CNN(nn.Module):
         if recurrent:
             dils = ()
         elif dilated:
-            dils = (1, 2, 4, 8)  # 31x31 view, same parameter count
+            dils = (1, 2, 4, 8) if dilated is True else tuple(dilated)  # True: 31x31 view, same parameter count
         else:
             dils = (1, 1, 1, 1)
         for dil in dils:

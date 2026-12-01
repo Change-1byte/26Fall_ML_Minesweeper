@@ -131,6 +131,16 @@ def test_cnn_shapes_and_receptive_field():
         assert changed == g  # only the global model sees outside the 9x9 window
 
 
+def test_custom_dilation_pattern():
+    import torch
+    from model import CNN, encode
+
+    v = Board.new_game(16, 16, 40, seed=0).visible()
+    m = CNN(8, dilated=(1, 1, 2, 2))
+    assert m(encode(np.stack([v]), 40)).shape == (1, 16, 16)
+    assert sum(p.numel() for p in m.parameters()) == sum(p.numel() for p in CNN(8, dilated=True).parameters())
+
+
 def test_bootstrap_paired_and_pooled():
     from main import bootstrap
 

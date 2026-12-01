@@ -420,9 +420,10 @@ if __name__ == "__main__":
         name = (args.model + ("_mines" if args.labels == "mines" else "") + (f"_f{round(args.frac * 100)}" if args.frac < 1 else "")
                 + (f"_s{args.seed}" if args.seed else ""))  # seed 0 keeps the plain name
         parts = args.model.split("_")  # whole tokens: "bal" is a substring of "global"
+        dil = next((tuple(int(d) for d in p[7:]) for p in parts if p.startswith("dilated") and p[7:].isdigit()), "dilated" in parts)  # dilated1122 -> (1, 1, 2, 2)
         train(name, "global" in parts, args.data, args.epochs, args.batch_size, args.lr,
               args.weight_decay, args.width or (108 if "recurrent" in parts else 64), args.seed,
-              "dilated" in parts, "bal" in parts, "recurrent" in parts, args.labels, args.frac)
+              dil, "bal" in parts, "recurrent" in parts, args.labels, args.frac)
         raise SystemExit
     if args.cmd == "curve":
         curve(args.model, args.split)
