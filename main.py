@@ -183,8 +183,6 @@ def train(name, global_pool, data, epochs, batch, lr, weight_decay, width, seed,
         raise SystemExit("balanced loss uses solver cell labels; not allowed with --labels mines")
     print("device:", DEVICE)
     torch.manual_seed(seed)
-    if getattr(torch, "xpu", None) and torch.xpu.is_available():
-        torch.xpu.manual_seed_all(seed)
     np.random.seed(seed)
     # Load training and validation states from different boards.
     tr, va = first_boards(load(data, "train"), frac), load(data, "val")
