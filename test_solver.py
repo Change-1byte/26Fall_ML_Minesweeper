@@ -211,3 +211,15 @@ def test_generate_other_size_and_load_all(tmp_path):
     assert (d["mines"].sum(axis=(1, 2)) == 3).all()
     np.savez(tmp_path / "t.npz", **d)
     assert len(load(tmp_path / "t.npz", "all")["visible"]) == len(d["visible"])
+
+
+def test_play_agents_share_boards_and_solver_is_safest():
+    from play import play
+
+    for g in range(3):
+        won, safest, excess, _ = play(exact_probabilities, g, 5, 9, 9, 10)
+        assert all(safest) and max(excess) <= 1e-9
+        from model import density
+        play(density, g, 5, 9, 9, 10)
+        firsts = [Board.new_game(9, 9, 10, seed=np.random.default_rng([5, g])).visible() for _ in range(2)]
+        assert (firsts[0] == firsts[1]).all()
